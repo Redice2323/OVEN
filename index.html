@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>عدادات الأفران</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:sans-serif;background:#f2f2f2;color:#111}
+h1{font-size:22px;text-align:center;margin:14px 0}
+.screen{display:none;padding:12px}
+.screen.on{display:block}
+button{width:100%;font-size:22px;padding:18px;margin:8px 0;border:0;border-radius:12px;background:#1a56db;color:#fff}
+button.green{background:#16a34a}
+button.red{background:#dc2626}
+button.gray{background:#6b7280}
+video{width:100%;border-radius:12px;background:#000}
+input{width:100%;font-size:34px;text-align:center;padding:12px;margin:8px 0;border:2px solid #999;border-radius:10px}
+.step{font-size:24px;text-align:center;font-weight:bold;margin:10px 0}
+table{width:100%;border-collapse:collapse;background:#fff;margin-bottom:18px;font-size:17px}
+th,td{border:1px solid #888;padding:8px;text-align:center}
+th{background:#ddd}
+h2{font-size:20px;margin:14px 0 6px}
+</style>
+</head>
+<body>
+
+<div id="home" class="screen on">
+<h1>اختار الفرن</h1>
+<button onclick="startOven('ED Oven')">ED Oven</button>
+<button onclick="startOven('Sealer PVC Oven')">Sealer PVC Oven</button>
+<button onclick="startOven('Primer Booth')">Primer Booth</button>
+<button onclick="startOven('Primer Oven')">Primer Oven</button>
+<button onclick="startOven('New Primer Oven')">New Primer Oven</button>
+<button class="green" onclick="showTable()">جدول اليوم</button>
+</div>
+
+<div id="cam" class="screen">
+<div class="step" id="ovenName"></div>
+<div class="step" id="stepName"></div>
+<video id="video" autoplay playsinline muted></video>
+<button onclick="snap()">صوّر</button>
+<button class="gray" onclick="cancelAll()">رجوع</button>
+</div>
+
+<div id="confirm" class="screen">
+<div class="step" id="confStep"></div>
+<div id="status" style="text-align:center"></div>
+<input id="val" type="tel" inputmode="numeric">
+<button class="green" onclick="confirmVal()">تأكيد</button>
+<button class="red" onclick="retake()">صوّر تاني</button>
+</div>
+
+<div id="table" class="screen">
+<h1>جدول اليوم</h1>
+<div id="tables"></div>
+<button class="gray" onclick="goHome()">رجوع</button>
+<button class="red" onclick="clearDay()">مسح كل اليوم</button>
+</div>
+
+<script>
+const STEPS=['الحرارة المباشرة (Direct)','الحرارة غير المباشرة (In direct)','وقت التشغيل (Operating time)'];
+const OVENS=['ED Oven','Sealer PVC Oven','Primer Booth','Primer Oven','New Primer Oven'];
+let oven='',step=0,cur={},stream=null;
+
+function show(id){
+ document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on'));
+ document.getElementById(id).classList.add('on');
+}
+function goHome(){stopCam();show('home')}
+function cancelAll(){stopCam();show('home')}
+
+async function startOven(name){
+ oven=name;step=0;cur={};
+ document.getElementById('ovenName').textContent=name;
+ show('cam');
+ await startCam();
+ updateStep();
+}
+function updateStep(){
+ document.getElementById('stepName').textContent='صوّر: '+STEPS[step];
+}
+async function startCam(){
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+  document.getElementById('video').srcObject=stream;
+ }catch(e){alert('الكاميرا مش شغالة. تأكد من الإذن.')}
+}
+function stopCam(){
+ if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+}
+
+async function snap(){
+ const v=document.getElementById('video');
+ if(!v.videoWidth){return}
+ const c=document.createElement('canvas');
+ c.width=v.videoWidth;c.height=v.videoHeight;
+ c.getContext('2d').drawImage(v,0,0);
+ show('confirm');
+ document.getElementById('confStep').textContent=STEPS[step];
+ document.getElementById('status').textContent='بقرأ الرقم...';
+ document.getElementById('val').value='';
+ try{
+  const r=await Tesseract.recognize(c,'eng',{tessedit_char_whitelist:'0123456789.'});
+  const words=(r.data.words||[]).filter(w=>/\d/.test(w.text));
+  let best='';
+  if(words.length){
+   words.sort((a,b)=>(b.bbox.y1-b.bbox.y0)-(a.bbox.y1-a.bbox.y0));
+   best=words[0].text;
+  }
+  best=best.split('.')[0].replace(/\D/g,'');
+  document.getElementById('val').value=best;
+  document.getElementById('status').textContent=best?'راجع الرقم وعدله لو غلط':'ما قرأتش رقم، اكتبه بإيدك';
+ }catch(e){
+  document.getElementById('status').textContent='القراءة فشلت، اكتب الرقم بإيدك';
+ }
+}
+
+function retake(){show('cam')}
+
+function confirmVal(){
+ const v=document.getElementById('val').value.replace(/\D/g,'');
+ if(!v){alert('اكتب رقم');return}
+ cur[step]=v;
+ step++;
+ if(step<3){updateStep();show('cam')}
+ else{saveReading();stopCam();show('home')}
+}
+
+function saveReading(){
+ const now=new Date();
+ const t=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+ const data=JSON.parse(localStorage.getItem('ovenData')||'[]');
+ data.push({oven:oven,time:t,direct:cur[0],indirect:cur[1],op:cur[2],id:Date.now()});
+ localStorage.setItem('ovenData',JSON.stringify(data));
+}
+
+function showTable(){
+ const data=JSON.parse(localStorage.getItem('ovenData')||'[]');
+ let html='';
+ OVENS.forEach(o=>{
+  const rows=data.filter(d=>d.oven===o);
+  html+='<h2>'+o+'</h2><table><tr><th>الساعة</th><th>Direct</th><th>In direct</th><th>Operating time</th><th></th></tr>';
+  if(!rows.length)html+='<tr><td colspan="5">مفيش قراءات</td></tr>';
+  rows.forEach(r=>{
+   html+='<tr><td>'+r.time+'</td><td>'+r.direct+'</td><td>'+r.indirect+'</td><td>'+r.op+'</td><td><button style="font-size:14px;padding:6px;margin:0" onclick="editRow('+r.id+')">تعديل</button></td></tr>';
+  });
+  html+='</table>';
+ });
+ document.getElementById('tables').innerHTML=html;
+ show('table');
+}
+
+function editRow(id){
+ const data=JSON.parse(localStorage.getItem('ovenData')||'[]');
+ const r=data.find(x=>x.id===id);
+ if(!r)return;
+ const d=prompt('Direct',r.direct);if(d===null)return;
+ const i=prompt('In direct',r.indirect);if(i===null)return;
+ const o=prompt('Operating time',r.op);if(o===null)return;
+ r.direct=d.replace(/\D/g,'');r.indirect=i.replace(/\D/g,'');r.op=o.replace(/\D/g,'');
+ localStorage.setItem('ovenData',JSON.stringify(data));
+ showTable();
+}
+
+function clearDay(){
+ if(confirm('تمسح كل قراءات اليوم؟')){
+  localStorage.removeItem('ovenData');showTable();
+ }
+}
+</script>
+</body>
+</html>
+ملحوظات
+• الأبلكيشن بيحفظ القراءات على تليفونك، فلو قفلته بتفضل موجودة لحد ما تضغط مسح كل اليوم.
+• لو الرقم اللي تحت بالأخضر ظهر في القراءة، غطيه بإيدك قبل ما تصوّر، أو عدل الرقم في شاشة التأكيد.
+• زرار تعديل في الجدول بيفتح ثلاث نوافذ صغيرة، واحدة لكل رقم، وتسيب الرقم زي ما هو لو صح.
